@@ -1,10 +1,5 @@
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/uniday';
-
-if (!MONGODB_URI) {
-  throw new Error('Please define the MONGODB_URI environment variable inside .env.local');
-}
 
 /**
  * Global is used here to maintain a cached connection across hot reloads
@@ -34,11 +29,16 @@ async function dbConnect() {
   }
 
   if (!cached.promise) {
+    const uri =
+      process.env.MONGODB_URI ||
+      (process.env.NODE_ENV === 'production' ? '' : 'mongodb://localhost:27017/uniday');
+    if (!uri) throw new Error('Please define the MONGODB_URI environment variable');
+
     const opts = {
       bufferCommands: false,
     };
 
-    cached.promise = mongoose.connect(MONGODB_URI, opts).then((mongoose) => {
+    cached.promise = mongoose.connect(uri, opts).then((mongoose) => {
       return mongoose;
     });
   }

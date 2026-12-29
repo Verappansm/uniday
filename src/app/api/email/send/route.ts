@@ -1,21 +1,26 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import User from '@/models/User';
+import { requireRole } from '@/lib/auth';
+import { serverError, unauthorized } from '@/lib/api';
 
-export async function POST() {
+const BATCH_SIZE = 50;
+
+export async function POST(request: NextRequest) {
   try {
+    if (!(await requireRole(request, ['admin']))) return unauthorized();
     await dbConnect();
 
     const users = await User.find({
       'email_status.sent': false,
       email: { $exists: true, $ne: '' },
-    }).limit(100);
+    }).limit(BATCH_SIZE);
 
     if (users.length === 0) {
       return NextResponse.json({ message: 'No pending emails', sent: 0 });
     }
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
     const appscriptUrl = process.env.APPSCRIPT_URL;
 
     if (!appscriptUrl) {
@@ -36,14 +41,14 @@ export async function POST() {
       rsvp_link: `${appUrl}/rsvp/${user.qr_code}`,
       tracking_pixel: `${appUrl}/api/track/open/${user.qr_code}`,
       qr_data: user.qr_code,
-      qr_image_url: `${appUrl}/api/track/open/${user.qr_code}`,
+      qr_image_url: `${appUrl}/api/qr/${user.qr_code}`,
     }));
 
     // Send to AppScript
     const response = await fetch(appscriptUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emails: emailPayload }),
+      body: JSON.stringify({ secret: process.env.APPSCRIPT_SECRET, emails: emailPayload }),
     });
 
     if (!response.ok) {
@@ -100,10 +105,7 @@ export async function POST() {
       sent_recipients: sentRecipients,
       failures: failed,
     });
-  } catch (error: unknown) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Email sending failed' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return serverError('email/send', error, 'Email sending failed. Check the server log for details.');
   }
 }

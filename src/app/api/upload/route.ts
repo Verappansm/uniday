@@ -3,7 +3,12 @@ import * as XLSX from 'xlsx';
 import { randomBytes } from 'crypto';
 import dbConnect from '@/lib/dbConnect';
 import User from '@/models/User';
-import { assignGroundSeats, assignClubSeats } from '@/lib/seating';
+import { assignGroundSeats, type StudentSeatLike } from '@/lib/seating';
+import { requireRole } from '@/lib/auth';
+import { badRequest, serverError, unauthorized } from '@/lib/api';
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const UPLOAD_TYPES = ['ground', 'gallery', 'clubs'];
 
 interface ExcelRow {
   school?: string;
@@ -33,16 +38,11 @@ interface ImportedStudent {
   batch: string;
   program_code: string;
   awards: { type: string; details: string }[];
-  rsvp_status: null;
-  qr_code: string;
-  checked_in: boolean;
   upload_order: number;
   seating_category: 'ground' | 'gallery';
   seat:
     | { type: 'Gallery' }
     | { type: 'Ground'; section?: string; row?: string; column?: number };
-  email_status: { sent: boolean; opened: boolean; clicked: boolean };
-  seating_raw: string;
 }
 
 function normalizeHeader(header: string): string {
@@ -126,18 +126,29 @@ function normalizeRow(row: RawExcelRow): ExcelRow {
 
 export async function POST(request: NextRequest) {
   try {
-    await dbConnect();
+    if (!(await requireRole(request, ['admin']))) return unauthorized();
 
-    const formData = await request.formData();
-    const file = formData.get('file') as File;
-    const uploadType = formData.get('type') as string; // 'ground' or 'gallery'
-
-    if (!file) {
-      return NextResponse.json({ error: 'No file provided' }, { status: 400 });
+    if (Number(request.headers.get('content-length')) > MAX_FILE_BYTES + 64 * 1024) {
+      return NextResponse.json({ error: 'File is larger than 5 MB' }, { status: 413 });
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
+    const formData = await request.formData();
+    const file = formData.get('file');
+    const uploadType = String(formData.get('type') ?? '');
+
+    if (!(file instanceof File) || file.size === 0) return badRequest('No file provided');
+    if (file.size > MAX_FILE_BYTES) {
+      return NextResponse.json({ error: 'File is larger than 5 MB' }, { status: 413 });
+    }
+    if (!UPLOAD_TYPES.includes(uploadType)) return badRequest('Unknown upload type');
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) return badRequest('Upload an .xlsx, .xls or .csv file');
+
+    let workbook: XLSX.WorkBook;
+    try {
+      workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' });
+    } catch {
+      return badRequest('This file could not be read as a spreadsheet');
+    }
     const sheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[sheetName];
     const rawData = XLSX.utils.sheet_to_json<RawExcelRow>(sheet, { defval: '' });
@@ -199,70 +210,17 @@ export async function POST(request: NextRequest) {
               derivedAwardType || derivedAwardDetails
               ? [{ type: derivedAwardType.trim(), details: derivedAwardDetails.trim() }]
               : [],
-          rsvp_status: null,
-          qr_code: randomBytes(16).toString('hex'),
-          checked_in: false,
           upload_order: uploadOrderCounter++,
-          seating_category: uploadType === 'gallery' ? 'gallery' : uploadType === 'clubs' ? 'ground' : 'ground',
+          seating_category: uploadType === 'gallery' ? 'gallery' : 'ground',
           seat: uploadType === 'gallery'
             ? { type: 'Gallery' as const }
             : { type: 'Ground' as const },
-          email_status: { sent: false, opened: false, clicked: false },
-          seating_raw: '',
         };
         studentMap.set(regNo, student);
       }
     }
 
     const studentsArray: ImportedStudent[] = Array.from(studentMap.values());
-    let bulkArray = studentsArray;
-
-    // Seats are assigned fully by backend rules using upload order and award types.
-    if (uploadType === 'ground' || uploadType === 'clubs') {
-      const existingUsers = await User.find({
-        seating_category: 'ground',
-        register_no: { $nin: studentsArray.map((s) => s.register_no) },
-      }).lean();
-
-      const combined = [
-        ...existingUsers.map((u: any) => ({
-          register_no: u.register_no,
-          student_name: u.student_name,
-          email: u.email,
-          phone: u.phone,
-          school: u.school,
-          program: u.program,
-          branch: u.branch,
-          batch: u.batch,
-          program_code: u.program_code,
-          awards: u.awards || [],
-          rsvp_status: u.rsvp_status,
-          qr_code: u.qr_code,
-          checked_in: u.checked_in,
-          upload_order: u.upload_order,
-          seating_category: 'ground' as const,
-          seat: u.seat || { type: 'Ground' },
-          email_status: u.email_status,
-          seating_raw: u.seating_raw || '',
-        })),
-        ...studentsArray,
-      ];
-
-      combined.sort((a, b) => a.upload_order - b.upload_order);
-      assignGroundSeats(combined);
-      bulkArray = combined;
-    }
-
-    // Upsert into MongoDB
-    const bulkOps = bulkArray.map((student) => ({
-      updateOne: {
-        filter: { register_no: student.register_no },
-        update: { $set: student },
-        upsert: true,
-      },
-    }));
-
-    const result = await User.bulkWrite(bulkOps);
 
     const diagnostics = {
       rows_read: rawData.length,
@@ -272,7 +230,7 @@ export async function POST(request: NextRequest) {
       rank_only_rows: rankOnlyRows,
     };
 
-    if (studentsArray.length === 0 && rawData.length > 0) {
+    if (studentsArray.length === 0) {
       return NextResponse.json(
         {
           error:
@@ -286,19 +244,73 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await dbConnect();
+
+    // Seats are assigned fully by backend rules using upload order and award types,
+    // so students already on the ground floor may move when more are added.
+    let existingGround: Array<StudentSeatLike & { upload_order: number }> = [];
+    if (uploadType !== 'gallery') {
+      const others = await User.find({
+        seating_category: 'ground',
+        register_no: { $nin: studentsArray.map((s) => s.register_no) },
+      })
+        .select('register_no awards upload_order')
+        .lean<Array<{ register_no: string; awards?: StudentSeatLike['awards']; upload_order?: number }>>();
+
+      existingGround = others.map((u) => ({
+        register_no: u.register_no,
+        awards: u.awards || [],
+        upload_order: u.upload_order ?? 0,
+        // Start without a seat so that nobody keeps one that is handed to someone else.
+        seat: { type: 'Ground' as const },
+      }));
+
+      assignGroundSeats(
+        [...existingGround, ...studentsArray].sort((a, b) => a.upload_order - b.upload_order)
+      );
+    }
+
+    const result = await User.bulkWrite([
+      ...studentsArray.map((student) => ({
+        updateOne: {
+          filter: { register_no: student.register_no },
+          update: {
+            $set: student,
+            // Only for new students: a re-upload must never break links that were
+            // already emailed or erase RSVPs, check-ins and email history.
+            $setOnInsert: {
+              rsvp_status: null,
+              qr_code: randomBytes(16).toString('hex'),
+              checked_in: false,
+              email_status: { sent: false, opened: false, clicked: false },
+            },
+          },
+          upsert: true,
+        },
+      })),
+      ...existingGround.map((student) => ({
+        updateOne: {
+          filter: { register_no: student.register_no },
+          update: { $set: { seat: student.seat } },
+        },
+      })),
+    ]);
+
+    const withoutSeat =
+      uploadType === 'gallery'
+        ? 0
+        : [...existingGround, ...studentsArray].filter((s) => !(s.seat && 'section' in s.seat && s.seat.section)).length;
+
     return NextResponse.json({
       success: true,
       total: studentsArray.length,
       inserted: result.upsertedCount,
-      modified: result.modifiedCount,
+      modified: studentsArray.length - result.upsertedCount,
+      without_seat: withoutSeat,
       type: uploadType,
       ...diagnostics,
     });
-  } catch (error: unknown) {
-    console.error('Upload error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Upload failed' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return serverError('upload', error, 'Upload failed');
   }
 }
