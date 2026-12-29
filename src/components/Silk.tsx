@@ -1,23 +1,19 @@
 'use client';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { forwardRef, useRef, useMemo, useLayoutEffect } from 'react';
-import * as THREE from 'three';
 
-const vertexShader = `
+import { useEffect, useRef } from 'react';
+
+const VERTEX_SHADER = `
+attribute vec2 position;
 varying vec2 vUv;
-varying vec3 vPosition;
-
 void main() {
-  vPosition = position;
-  vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vUv = position * 0.5 + 0.5;
+  gl_Position = vec4(position, 0.0, 1.0);
 }
 `;
 
-const fragmentShader = `
+const FRAGMENT_SHADER = `
+precision highp float;
 varying vec2 vUv;
-varying vec3 vPosition;
-
 uniform float uTime;
 uniform float uSpeed;
 uniform float uScale;
@@ -27,67 +23,26 @@ uniform float uNoiseIntensity;
 const float e = 2.71828182845904523536;
 
 float noise(vec2 texCoord) {
-  float G = e;
-  vec2  r = (G * sin(G * texCoord));
+  vec2 r = e * sin(e * texCoord);
   return fract(r.x * r.y * (1.0 + texCoord.x));
 }
 
 vec2 rotateUvs(vec2 uv, float angle) {
   float c = cos(angle);
   float s = sin(angle);
-  mat2  rot = mat2(c, -s, s, c);
-  return rot * uv;
+  return mat2(c, -s, s, c) * uv;
 }
 
 void main() {
-  float rnd        = noise(gl_FragCoord.xy);
-  vec2  uv         = rotateUvs(vUv * uScale, uRotation);
-  vec2  tex        = uv * uScale;
-  float tOffset    = uSpeed * uTime;
-
+  float rnd = noise(gl_FragCoord.xy);
+  vec2 tex = rotateUvs(vUv * uScale, uRotation) * uScale;
+  float tOffset = uSpeed * uTime;
   tex.y += 0.03 * sin(8.0 * tex.x - tOffset);
-
-  float pattern = 0.6 +
-                  0.4 * sin(5.0 * (tex.x + tex.y +
-                                   cos(3.0 * tex.x + 5.0 * tex.y) +
-                                   0.02 * tOffset) +
-                           sin(20.0 * (tex.x + tex.y - 0.1 * tOffset)));
-
-  float grayscale = (pattern - rnd / 15.0 * uNoiseIntensity) * 0.4;
-  vec4 col = vec4(vec3(grayscale), 1.0);
-  col.a = 1.0;
-  gl_FragColor = col;
+  float pattern = 0.6 + 0.4 * sin(5.0 * (tex.x + tex.y + cos(3.0 * tex.x + 5.0 * tex.y) + 0.02 * tOffset)
+    + sin(20.0 * (tex.x + tex.y - 0.1 * tOffset)));
+  gl_FragColor = vec4(vec3((pattern - rnd / 15.0 * uNoiseIntensity) * 0.4), 1.0);
 }
 `;
-
-interface SilkPlaneProps {
-  uniforms: Record<string, THREE.IUniform>;
-}
-
-const SilkPlane = forwardRef<THREE.Mesh, SilkPlaneProps>(function SilkPlane({ uniforms }, ref) {
-  const { viewport } = useThree();
-
-  useLayoutEffect(() => {
-    if (ref && 'current' in ref && ref.current) {
-      ref.current.scale.set(viewport.width, viewport.height, 1);
-    }
-  }, [ref, viewport]);
-
-  useFrame(() => {
-    if (ref && 'current' in ref && ref.current) {
-      const material = ref.current.material as THREE.ShaderMaterial;
-      material.uniforms.uTime.value += 0.1 * (1 / 60);
-    }
-  });
-
-  return (
-    <mesh ref={ref}>
-      <planeGeometry args={[1, 1, 1, 1]} />
-      <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} />
-    </mesh>
-  );
-});
-SilkPlane.displayName = 'SilkPlane';
 
 interface SilkProps {
   speed?: number;
@@ -96,25 +51,73 @@ interface SilkProps {
   rotation?: number;
 }
 
-const Silk = ({ speed = 5, scale = 1, noiseIntensity = 1.5, rotation = 0 }: SilkProps) => {
-  const meshRef = useRef<THREE.Mesh>(null);
+/** Animated background. Plain WebGL: a single quad does not need three.js. */
+export default function Silk({ speed = 5, scale = 1, noiseIntensity = 1.5, rotation = 0 }: SilkProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const uniforms = useMemo<Record<string, THREE.IUniform>>(
-    () => ({
-      uSpeed: { value: speed },
-      uScale: { value: scale },
-      uNoiseIntensity: { value: noiseIntensity },
-      uRotation: { value: rotation },
-      uTime: { value: 0 }
-    }),
-    [speed, scale, noiseIntensity, rotation]
-  );
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const gl = canvas?.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
+    if (!canvas || !gl) return; // The page has a dark overlay, so it still looks fine without WebGL.
 
-  return (
-    <Canvas dpr={[1, 2]} frameloop="always">
-      <SilkPlane ref={meshRef} uniforms={uniforms} />
-    </Canvas>
-  );
-};
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, VERTEX_SHADER],
+      [gl.FRAGMENT_SHADER, FRAGMENT_SHADER],
+    ] as const) {
+      const shader = gl.createShader(type);
+      if (!shader) return;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+    gl.useProgram(program);
 
-export default Silk;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const position = gl.getAttribLocation(program, 'position');
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+
+    const uniform = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform1f(uniform('uSpeed'), speed);
+    gl.uniform1f(uniform('uScale'), scale);
+    gl.uniform1f(uniform('uRotation'), rotation);
+    gl.uniform1f(uniform('uNoiseIntensity'), noiseIntensity);
+    const time = uniform('uTime');
+
+    const start = performance.now();
+    const draw = (now: number) => {
+      gl.uniform1f(time, ((now - start) / 1000) * 0.1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    };
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.round(canvas.clientWidth * dpr);
+      canvas.height = Math.round(canvas.clientHeight * dpr);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      draw(performance.now());
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+
+    let frame = 0;
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const loop = (now: number) => {
+        draw(now);
+        frame = requestAnimationFrame(loop);
+      };
+      frame = requestAnimationFrame(loop);
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [speed, scale, noiseIntensity, rotation]);
+
+  return <canvas ref={canvasRef} aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%' }} />;
+}
