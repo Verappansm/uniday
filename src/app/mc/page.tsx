@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
 interface Student {
@@ -29,21 +29,6 @@ function getProgramBranch(student: Student): string {
   return [student.program, student.branch].filter(Boolean).join(' / ') || '—';
 }
 
-function getSeatSortValue(student: Student): [number, number, number] {
-  if (!student.seat?.section || !student.seat?.row || !student.seat?.column) {
-    return [999, 999, 999];
-  }
-
-  const sectionMatch = String(student.seat.section).match(/\d+/);
-  const sectionIndex = sectionMatch ? Number(sectionMatch[0]) : 999;
-  const row = String(student.seat.row).toUpperCase();
-  const column = Number(student.seat.column) || 999;
-  const rowOrder = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'A'];
-  const rowIndex = rowOrder.indexOf(row);
-
-  return [sectionIndex, rowIndex === -1 ? 999 : rowIndex, column];
-}
-
 function getRankText(student: Student): string {
   const meritAward = student.awards.find((award) => award.type.toLowerCase() === 'merit');
   return meritAward?.details || student.awards[0]?.details || '—';
@@ -62,7 +47,6 @@ export default function MCPage() {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
-  const [seatStudents, setSeatStudents] = useState<Student[]>([]);
   const [filter, setFilter] = useState<'all' | 'checked_in' | 'absent'>('all');
   const [view, setView] = useState<'list' | 'seating'>('list');
   const [search, setSearch] = useState('');
@@ -94,43 +78,33 @@ export default function MCPage() {
 
   const fetchStudents = useCallback(async () => {
     try {
+      // Always load everyone: the filters run locally, so the totals stay correct.
       const params = new URLSearchParams({ sort: 'seating', limit: '0', category: 'ground' });
-      if (filter === 'checked_in') params.set('checked_in', 'true');
-      if (filter === 'absent') params.set('checked_in', 'false');
       const res = await fetch(`/api/users?${params}`);
       if (res.status === 401 || res.status === 403) { router.push('/login'); return; }
+      if (!res.ok) return; // keep the last good list on screen
       const data = await res.json();
       setStudents(data.users ?? []);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
-  }, [filter, router]);
-
-  const fetchSeating = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({ category: 'ground' });
-      if (filter === 'checked_in') params.set('checked_in', 'true');
-      else if (filter === 'absent') params.set('checked_in', 'false');
-      const res = await fetch(`/api/seating?${params}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setSeatStudents(data.students ?? []);
-    } catch (e) { console.error(e); }
-  }, [filter]);
+  }, [router]);
 
   useEffect(() => {
     if (!authChecked) return;
     fetchStudents();
-    const id = setInterval(fetchStudents, 10000);
-    return () => clearInterval(id);
+    const refresh = () => { if (!document.hidden) fetchStudents(); };
+    const id = setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [authChecked, fetchStudents]);
 
-  useEffect(() => {
-    if (authChecked && view === 'seating') {
-      fetchSeating();
-      const id = setInterval(fetchSeating, 10000);
-      return () => clearInterval(id);
-    }
-  }, [authChecked, view, filter, fetchSeating]);
+  const filteredStudents = useMemo(
+    () => students.filter((s) => filter === 'all' || s.checked_in === (filter === 'checked_in')),
+    [students, filter]
+  );
 
   if (!authChecked) {
     return (
@@ -145,7 +119,7 @@ export default function MCPage() {
     router.push('/login');
   };
 
-  const displayedStudents = [...students]
+  const displayedStudents = filteredStudents
     .filter((s) => {
       if (!search.trim()) return true;
       const q = search.toLowerCase();
@@ -153,7 +127,7 @@ export default function MCPage() {
     });
 
   const seatMap = new Map<string, Student>();
-  seatStudents.forEach((s) => {
+  filteredStudents.forEach((s) => {
     if (s.seat?.section && s.seat?.row && s.seat?.column)
       seatMap.set(`${s.seat.section}-${s.seat.row}${s.seat.column}`, s);
   });

@@ -605,7 +605,7 @@ export default function VolunteerPage() {
               </div>
               <button
                 onClick={handleLogout}
-                className="btn-secondary"
+                className="btn-secondary btn-inline"
                 style={styles.logoutButton}
               >
                 Logout
@@ -631,7 +631,7 @@ export default function VolunteerPage() {
             >
               <p style={{ fontSize: '0.92rem', fontWeight: 800 }}>QR Scan</p>
               <p style={{ marginTop: '4px', fontSize: '0.76rem', opacity: 0.8 }}>
-                Use camera or pasted token
+                Use camera or register number
               </p>
             </button>
             <button
@@ -679,7 +679,7 @@ export default function VolunteerPage() {
                 </div>
                 <p style={{ fontSize: '1rem', fontWeight: 700 }}>Ready to start scanning</p>
                 <p style={styles.scanIdleText}>
-                  Use the back camera for faster QR detection. If QR scanning is not supported, paste the QR token below.
+                  Use the back camera for faster QR detection. If QR scanning is not supported, enter the register number below.
                 </p>
                 <button
                   onClick={startScanner}

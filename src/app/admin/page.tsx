@@ -51,6 +51,7 @@ interface ActionResult {
   skipped_missing_register?: number;
   skipped_missing_name?: number;
   rank_only_rows?: number;
+  without_seat?: number;
   sent_recipients?: Array<{ register_no: string; student_name: string; email: string }>;
   failures?: Array<{ to: string; status: string; error?: string }>;
 }
@@ -64,6 +65,7 @@ export default function AdminPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [filterRsvp, setFilterRsvp] = useState('');
   const [filterAward, setFilterAward] = useState('');
@@ -139,8 +141,8 @@ export default function AdminPage() {
 
       const res = await fetch(`/api/users?${params}`);
       const data = await res.json();
-      setStudents(data.users);
-      setTotalStudents(data.total);
+      setStudents(data.users ?? []);
+      setTotalStudents(data.total ?? 0);
     } catch (err) {
       console.error(err);
     }
@@ -163,7 +165,7 @@ export default function AdminPage() {
 
   const fetchEmailHistory = useCallback(async () => {
     try {
-      const params = new URLSearchParams({ limit: '0' });
+      const params = new URLSearchParams({ limit: '200', sort: 'email_sent' });
       if (emailHistoryFilter !== 'all') {
         params.set('email_status', emailHistoryFilter);
       }
@@ -176,18 +178,21 @@ export default function AdminPage() {
         return;
       }
 
-      const users = (data.users || []) as Student[];
-      users.sort((a, b) => {
-        const aTime = a.email_status?.sent_at ? new Date(a.email_status.sent_at).getTime() : 0;
-        const bTime = b.email_status?.sent_at ? new Date(b.email_status.sent_at).getTime() : 0;
-        return bTime - aTime;
-      });
-      setEmailHistory(users);
+      setEmailHistory(data.users ?? []);
     } catch (err) {
       console.error('Email history fetch error:', err);
       setEmailHistory([]);
     }
   }, [emailHistoryFilter]);
+
+  // Query once typing pauses instead of on every keystroke
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setSearch(searchInput);
+      setCurrentPage(1);
+    }, 300);
+    return () => clearTimeout(id);
+  }, [searchInput]);
 
   useEffect(() => {
     if (authChecked) fetchStats();
@@ -400,7 +405,7 @@ export default function AdminPage() {
   ];
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh' }}>
+    <div className="admin-shell" style={{ display: 'flex', minHeight: '100vh' }}>
       {/* Sidebar */}
       <aside style={{
         width: sidebarCollapsed ? '72px' : '260px',
@@ -700,6 +705,7 @@ export default function AdminPage() {
                         ['Skipped no reg', uploadResult.skipped_missing_register],
                         ['Skipped no name', uploadResult.skipped_missing_name],
                         ['Rank-only rows', uploadResult.rank_only_rows],
+                        ['Without a seat', uploadResult.without_seat],
                       ].map(([label, value]) => (
                         <div key={String(label)} style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', borderRadius: '12px', padding: '12px' }}>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>{label}</div>
@@ -746,8 +752,9 @@ export default function AdminPage() {
               <input
                 className="input-field"
                 placeholder="Search by name, register no, or email..."
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
+                aria-label="Search students"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
                 style={{ maxWidth: '320px' }}
               />
               <select
@@ -889,7 +896,7 @@ export default function AdminPage() {
                 Previous
               </button>
               <span style={{ padding: '12px 20px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                Page {currentPage} of {Math.ceil(totalStudents / 50)}
+                Page {currentPage} of {Math.max(1, Math.ceil(totalStudents / 50))}
               </span>
               <button className="btn-secondary" onClick={() => setCurrentPage((p) => p + 1)} disabled={currentPage >= Math.ceil(totalStudents / 50)}>
                 Next
@@ -977,7 +984,7 @@ export default function AdminPage() {
                 <div>
                   <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '4px' }}>History</h3>
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                    Sent, pending, opened, and clicked mail history.
+                    Sent, pending, opened, and clicked mail history (latest 200).
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1011,7 +1018,7 @@ export default function AdminPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {emailHistory.slice(0, 200).map((student) => (
+                      {emailHistory.map((student) => (
                         <tr key={student._id}>
                           <td>{student.student_name}</td>
                           <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{student.register_no}</td>
