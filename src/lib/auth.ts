@@ -8,17 +8,24 @@ export interface AuthSession {
   username: string;
 }
 
+// Previously shipped in the source as a fallback, so it must never be accepted.
+const LEAKED_FALLBACK_SECRET = 'super-secret-key-change-me';
+
+export function getJwtSecret(): Uint8Array {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret === LEAKED_FALLBACK_SECRET) {
+    throw new Error('JWT_SECRET is missing or uses the public placeholder value');
+  }
+  return new TextEncoder().encode(secret);
+}
+
 export async function getAuthSession(request: NextRequest): Promise<AuthSession | null> {
   const token = request.cookies.get('auth-token')?.value;
   if (!token) return null;
 
   try {
-    const secret = new TextEncoder().encode(
-      process.env.JWT_SECRET || 'super-secret-key-change-me'
-    );
-    const { payload } = await jwtVerify(token, secret);
-    const role = payload.role;
-    const username = payload.username;
+    const { payload } = await jwtVerify(token, getJwtSecret(), { algorithms: ['HS256'] });
+    const { role, username } = payload;
 
     if (
       (role === 'admin' || role === 'volunteer' || role === 'mc') &&

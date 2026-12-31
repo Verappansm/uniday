@@ -247,37 +247,6 @@ export function assignGroundSeats<T extends StudentSeatLike>(students: T[]): T[]
   return students;
 }
 
-export function assignClubSeats<T extends StudentSeatLike>(students: T[]): T[] {
-  const clubGroups = orderedClubRows(students);
-  const remainingRows = [...ROWS];
-
-  let nextClubRowIndex = 0;
-  clubGroups.forEach(({ students: groupStudents }) => {
-    let rowIndex = nextClubRowIndex;
-    let columnIndex = 0;
-
-    groupStudents.forEach((student) => {
-      while (rowIndex < remainingRows.length) {
-        const row = remainingRows[rowIndex];
-        const column = COLS[columnIndex];
-
-        assignSeat(student, 'S4', row, column);
-        columnIndex += 1;
-
-        if (columnIndex >= COLS.length) {
-          columnIndex = 0;
-          rowIndex += 1;
-        }
-        return;
-      }
-    });
-
-    nextClubRowIndex = rowIndex + (columnIndex > 0 ? 1 : 0);
-  });
-
-  return students;
-}
-
 function buildSeatState(student: StudentSeatLike | null): SeatCell['state'] {
   if (!student) return 'empty';
   if (student.checked_in) return 'checked_in';
@@ -336,8 +305,4 @@ export function buildSectionGrid<T extends StudentSeatLike>(
       }),
     })),
   };
-}
-
-export function buildFullSeatGrid<T extends StudentSeatLike>(students: T[]) {
-  return SECTIONS.map((section) => buildSectionGrid(students, section));
 }

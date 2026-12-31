@@ -6,13 +6,13 @@ import { QRCodeSVG } from 'qrcode.react';
 interface Student {
   student_name: string;
   register_no: string;
-  email: string;
   school: string;
   program: string;
   branch: string;
   batch: string;
   awards: { type: string; details: string }[];
   rsvp_status: string | null;
+  rsvp_reason?: string;
   seat?: { section: string; row: string; column: number; type: string };
   seating_category: string;
   qr_code: string;
@@ -31,7 +31,7 @@ export default function RSVPPage({ params }: { params: Promise<{ token: string }
   useEffect(() => {
     const fetchStudent = async () => {
       try {
-        const res = await fetch(`/api/rsvp?token=${token}`, { cache: 'no-store' });
+        const res = await fetch(`/api/rsvp?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
         const data = await res.json();
         if (!res.ok) {
           setError(data.error || 'Student not found');
@@ -54,6 +54,7 @@ export default function RSVPPage({ params }: { params: Promise<{ token: string }
 
   const handleSubmitRSVP = async () => {
     if (!rsvpChoice) return;
+    setError('');
     setRsvpSubmitting(true);
     try {
       const res = await fetch('/api/rsvp', {
@@ -222,10 +223,12 @@ export default function RSVPPage({ params }: { params: Promise<{ token: string }
 
             {rsvpChoice === 'no' && (
               <div style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                <label htmlFor="rsvp-reason" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
                   Reason (optional)
                 </label>
                 <textarea
+                  id="rsvp-reason"
+                  maxLength={500}
                   className="input-field"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
@@ -234,6 +237,10 @@ export default function RSVPPage({ params }: { params: Promise<{ token: string }
                   style={{ resize: 'vertical' }}
                 />
               </div>
+            )}
+
+            {error && (
+              <p role="alert" style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '12px', textAlign: 'center' }}>{error}</p>
             )}
 
             {rsvpChoice && (

@@ -17,7 +17,7 @@ Students receive a personalised email with an RSVP link. The link opens a page t
 | Framework | Next.js 16 (App Router) + React 19 |
 | Language | TypeScript |
 | Database | MongoDB via Mongoose |
-| Auth | JWT (jose) — hardcoded role-based credentials |
+| Auth | JWT (jose) — role-based credentials from environment variables |
 | Email sending | Delegated to Google Apps Script |
 | Email tracking | Open pixel + click link (both stored per student) |
 | QR scanning | `qr-scanner` (camera) + `qrcode.react` (display) |
@@ -58,13 +58,14 @@ Students receive a personalised email with an RSVP link. The link opens a page t
 | `POST /api/checkin` | admin, volunteer | Mark student as present |
 | `GET /api/users` | admin, volunteer, mc | Paginated student list with filters |
 | `POST /api/upload` | admin | Import students from Excel; auto-assign ground seats |
-| `GET /api/seating` | admin, volunteer, mc | Seat grid for MC/volunteer seat maps |
+| `GET /api/seating` | admin, volunteer, mc | Seated students for the seat maps |
 | `PUT /api/seating` | admin | Manually update a single seat |
 | `GET /api/rsvp` | Public | Load student data for RSVP page |
 | `POST /api/rsvp` | Public | Submit RSVP response |
 | `GET /api/dashboard` | admin | Aggregate stats (counts, email metrics, award breakdown) |
 | `POST /api/email/send` | admin | Batch-send emails via Apps Script |
 | `GET /api/track/open/[id]` | Public | Email open tracking pixel |
+| `GET /api/qr/[id]` | Public | QR code image used in invitation emails |
 
 ---
 
@@ -113,7 +114,7 @@ Gallery students receive no assigned seat.
 ## Email campaign
 
 1. Admin clicks "Send Emails" in the Email tab — calls `POST /api/email/send`
-2. The API fetches up to 100 unsent students, builds a payload, and POSTs to the configured `APPSCRIPT_URL`
+2. The API fetches up to 50 unsent students, builds a payload, and POSTs to the configured `APPSCRIPT_URL`
 3. The Apps Script sends the emails; results come back with a `status` per recipient
 4. Students whose emails were sent get `email_status.sent = true` in MongoDB
 5. Open tracking: each email embeds a 1×1 pixel pointing to `/api/track/open/<qr_code>`
@@ -135,13 +136,24 @@ VOLUNTEER_PASSWORD=<choose a strong password>
 MC_USERNAME=mcpanel
 MC_PASSWORD=<choose a strong password>
 
-JWT_SECRET=<long random string — do not use the placeholder>
+JWT_SECRET=<required: long random string, the app rejects the old placeholder>
 
 NEXT_PUBLIC_APP_URL=https://your-domain.com
 APPSCRIPT_URL=https://script.google.com/macros/s/<script-id>/exec
+APPSCRIPT_SECRET=<optional: same value as the APPSCRIPT_SECRET script property>
 ```
 
 **Never commit `.env.local` to version control.**
+
+### Rotating secrets
+
+Rotate everything after a leak, a malware incident, or when someone leaves the team.
+
+1. **MongoDB password:** in Atlas, open **Database Access**, edit the database user, choose **Edit Password**, autogenerate one and save. Put it in `MONGODB_URI`, and URL-encode any special characters.
+2. **JWT secret:** run `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` and set `JWT_SECRET`. Everyone is signed out.
+3. **Role passwords:** set new `ADMIN_PASSWORD`, `VOLUNTEER_PASSWORD` and `MC_PASSWORD` values.
+4. **Apps Script:** set the `APPSCRIPT_SECRET` script property to the same value as the app, then create a new deployment, archive the old one and update `APPSCRIPT_URL`.
+5. Update the same variables in the hosting provider (Vercel: **Settings > Environment Variables**) and redeploy. Existing deployments keep the old values until then.
 
 ---
 
@@ -166,13 +178,17 @@ npm start        # production
 3. Optional columns: `SCHOOL`, `PROGRAM`, `BRANCH`, `BATCH`, `PROGRAM_CODE`, `EMAIL`, `PHONE`, `AWARD_TYPE`, `AWARD_DETAILS`, `RANK`.
 4. If a student appears on multiple rows (multiple awards), rows are merged automatically.
 5. Upload as **Ground** or **Gallery** via the Upload tab in the admin panel.
-6. Seats are assigned immediately on upload. **Do not re-upload after the event starts** — re-uploading an existing student overwrites their check-in status and QR code.
+6. Seats are assigned immediately on upload. Re-uploading keeps QR codes, RSVPs, check-ins and email history, but **seats are reassigned**, so avoid uploading after seats have been announced.
 
 ---
 
-## Known issues / bugs to fix before production
+## Security notes
 
-See the [bug report](#bug-report) section below.
+- `src/proxy.ts` is the Next.js 16 name for middleware. It is only the first check: every protected API route also calls `requireRole()`.
+- Tokens and request bodies are validated before they reach MongoDB.
+- Login allows 10 failed attempts per IP in 15 minutes. The counter is in memory, per server process.
+- After changing `appscript.js`, paste it into Apps Script and deploy a new version.
+- If a student appears in both the ground and clubs files, the later upload replaces their awards.
 
 ---
 
@@ -190,43 +206,3 @@ A planned extension would add a **fest mode** for events spanning multiple venue
 - The existing single-venue code stays unchanged; fest is an additive code path
 
 **This is not implemented yet.** All current code is single-venue only.
-
----
-
-## Bug report
-
-These bugs exist in the current codebase and should be fixed before the system handles real event data.
-
-### Critical
-
-**1. Middleware file is named wrong — server-side auth is not running**
-`src/proxy.ts` should be `src/middleware.ts`, and the exported function should be named `middleware` (not `proxy`). Next.js only picks up the middleware from a file with that exact name and export. Until this is fixed, page routes (`/admin`, `/volunteer`, `/mc`) have no server-side protection — only a client-side redirect — and several API routes listed below are completely open.
-
-**2. `/api/upload` has no auth check**
-The route never calls `requireRole()`. Anyone who can reach the server can POST an Excel file and overwrite student data.
-
-**3. `/api/email/send` has no auth check**
-Same problem. Anyone can trigger bulk email sends.
-
-**4. `/api/users` has no auth check**
-Exposes the full student list (names, emails, schools, awards) to unauthenticated requests.
-
-**5. `/api/dashboard` has no auth check**
-Exposes aggregate stats without auth.
-
-**6. Re-uploading Excel resets the `qr_code` for existing students**
-`upload/route.ts` generates a new random `qr_code` for every student, then `$set`-overwrites the entire document. If a student already exists in the database, their QR code changes. This invalidates the RSVP link in any email already sent to them and any printed QR codes.
-Fix: use `$setOnInsert` for `qr_code` so it is only written on first insert, never on update.
-
-**7. Re-uploading Excel resets `checked_in` and `rsvp_status`**
-Same `$set` overwrites `checked_in: false` and `rsvp_status: null` for already-existing students. If you re-upload mid-event, all attendance data is lost.
-Fix: either prevent re-upload of existing students, or exclude `checked_in` and `rsvp_status` from the `$set` update.
-
-**8. Email QR image URL points to tracking pixel, not a QR code**
-In `email/send/route.ts`, line 39: `qr_image_url` is set to the tracking pixel endpoint (`/api/track/open/<qr_code>`). The AppScript template presumably uses this to embed a scannable QR image in the email, but gets a 1×1 transparent GIF instead. Students receive an email with no scannable QR code image.
-Fix: generate a real QR image URL (e.g. a QR code data-URL from the `qrcode` library) and include that in the payload.
-
-### Minor
-
-**9. Email batch size: route fetches 100, admin UI says 50**
-The send route limits to 100 results; the admin panel describes the action as sending 50 at a time. Pick one and be consistent.

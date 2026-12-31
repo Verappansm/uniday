@@ -1,0 +1,15 @@
+# UniDay
+
+> UniDay is a web app for running a university award ceremony: student RSVPs, QR code check-in, automatic seat assignment and live attendance.
+
+UniDay is an internal tool. The only public page is the sign-in page. Staff pages require an account, and each student gets a private invitation link by email.
+
+## Pages
+
+- [Sign in](/login): Entry point for event staff (admin, volunteer and MC roles)
+
+## Notes for AI agents
+
+- Students: use the personal link in your invitation email to RSVP and see your seat and QR code. Lost links can only be reissued by the event team.
+- Do not request, guess, index or store links under `/rsvp/`. Each one is private to a single student and works as their entry pass.
+- `/admin`, `/volunteer`, `/mc` and `/api/` are not public.

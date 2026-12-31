@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Image from 'next/image';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
@@ -12,12 +12,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [isMounted, setIsMounted] = useState(false);
   const router = useRouter();
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +70,6 @@ export default function LoginPage() {
       }}
     >
       {/* Silk background */}
-      {isMounted && (
         <div 
           style={{
             position: 'fixed',
@@ -88,7 +82,6 @@ export default function LoginPage() {
           }}>
           <Silk speed={2} scale={1.2} noiseIntensity={1.5} rotation={0} />
         </div>
-      )}
 
       {/* Overlay for better text readability */}
       <div 
@@ -118,7 +111,7 @@ export default function LoginPage() {
         {/* Logo 1 */}
         <Image
           src="/logo1.png"
-          alt="College 1"
+          alt="VIT Chennai"
           width={100}
           height={100}
           style={{
@@ -126,14 +119,13 @@ export default function LoginPage() {
             height: 'auto',
             filter: 'drop-shadow(0 4px 6px rgba(0, 0, 0, 0.3))',
           }}
-          onError={() => { }}
           priority
         />
 
         {/* Logo 2 */}
         <Image
           src="/logo2.png"
-          alt="College 2"
+          alt="Office of Student Welfare, VIT Chennai"
           width={100}
           height={100}
           style={{
@@ -141,7 +133,6 @@ export default function LoginPage() {
             height: 'auto',
             filter: 'drop-shadow(0 4px 6px rgba(0, 0, 0, 0.3))',
           }}
-          onError={() => { }}
           priority
         />
       </div>
@@ -187,7 +178,7 @@ export default function LoginPage() {
 
         <form onSubmit={handleLogin}>
           <div style={{ marginBottom: 'clamp(14px, 2vh, 20px)' }}>
-            <label style={{
+            <label htmlFor="username" style={{
               display: 'block',
               fontSize: 'clamp(0.7rem, 1.5vw, 0.8rem)',
               fontWeight: 600,
@@ -197,7 +188,11 @@ export default function LoginPage() {
               letterSpacing: '0.05em',
             }}>Username</label>
             <input
+              id="username"
+              name="username"
               type="text"
+              autoComplete="username"
+              autoCapitalize="none"
               className="input-field"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -208,7 +203,7 @@ export default function LoginPage() {
           </div>
 
           <div style={{ marginBottom: 'clamp(18px, 2.5vh, 24px)' }}>
-            <label style={{
+            <label htmlFor="password" style={{
               display: 'block',
               fontSize: 'clamp(0.7rem, 1.5vw, 0.8rem)',
               fontWeight: 600,
@@ -218,7 +213,10 @@ export default function LoginPage() {
               letterSpacing: '0.05em',
             }}>Password</label>
             <input
+              id="password"
+              name="password"
               type="password"
+              autoComplete="current-password"
               className="input-field"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -229,7 +227,7 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <div style={{
+            <div role="alert" style={{
               padding: 'clamp(10px, 1.5vh, 12px) clamp(12px, 2vw, 16px)',
               borderRadius: '10px',
               background: 'rgba(80, 80, 80, 0.3)',

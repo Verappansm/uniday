@@ -82,4 +82,7 @@ const UserSchema = new Schema<IUser>({
   },
 }, { timestamps: true });
 
-export default mongoose.models.User || mongoose.model<IUser>('User', UserSchema);
+UserSchema.index({ seating_category: 1, 'seat.section': 1, 'seat.row': 1, 'seat.column': 1 });
+UserSchema.index({ 'email_status.sent': 1 });
+
+export default (mongoose.models.User as mongoose.Model<IUser>) || mongoose.model<IUser>('User', UserSchema);

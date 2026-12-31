@@ -13,6 +13,14 @@ function doPost(e) {
     }
 
     var data = JSON.parse(e.postData.contents);
+
+    // Set APPSCRIPT_SECRET in Project Settings > Script properties, and the same value in
+    // the app's environment, so that only UniDay can send mail through this web app.
+    var secret = PropertiesService.getScriptProperties().getProperty('APPSCRIPT_SECRET');
+    if (secret && data.secret !== secret) {
+      return jsonResponse({ success: false, error: 'Unauthorized' });
+    }
+
     var emails = data.emails || [];
     var results = [];
 
@@ -197,7 +205,7 @@ function generateEmailHTML(email) {
     // QR Code
     '<tr>' +
     '<td style="padding-top:20px; text-align:center;">' +
-    (email.qr_data ? '<img class="qr-container" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(email.qr_data) + '" width="220" height="220" style="border:2px solid #bdc3c7; border-radius:8px; padding:10px; background:#ffffff;" alt="QR Code" />' : '') +
+    (email.qr_image_url ? '<img class="qr-container" src="' + escapeHtml(email.qr_image_url) + '" width="220" height="220" style="border:2px solid #bdc3c7; border-radius:8px; padding:10px; background:#ffffff;" alt="QR Code" />' : '') +
     '</td>' +
     '</tr>' +
 
@@ -249,6 +257,7 @@ function testEmail() {
     rsvp_link: 'https://example.com/rsvp/test-token',
     tracking_pixel: 'https://example.com/api/track/open/test-token',
     qr_data: 'test-token',
+    qr_image_url: 'https://example.com/api/qr/test-token',
   };
 
   Logger.log(generateEmailHTML(testData));
